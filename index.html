@@ -4792,7 +4792,7 @@ function madForm(sens, r){
   if(!dep) F.push(["echeance","Échéance de traitement","date"]);
   F.push(["observations","Observations","area"]);
   if(isNew) F.push(["pdf","Courrier scanné (PDF, 10 Mo maximum)","file",".pdf,application/pdf"]);
-  hrForm(isNew ? (dep?"Nouveau courrier départ":"Nouveau courrier arrivée") : "Modifier "+esc(r.numero), F, isNew ? {date_courrier:madToday(), priorite:"normale"} : r, async function(v){
+  hrForm(isNew ? (dep?"Nouveau courrier départ":"Nouveau courrier arrivée") : "Modifier "+esc(r.numero), F, isNew ? {date_courrier:madToday(), priorite:"normale", service:(AG && AG.n) || ""} : r, async function(v){
     madPdfOk(v.pdf);
     var row = {date_courrier:v.date_courrier || madToday(), reference:v.reference||null, correspondant:v.correspondant, objet:v.objet, service:v.service||null, priorite:v.priorite||"normale", echeance:dep ? null : (v.echeance||null), observations:v.observations||null};
     if(!isNew){ await madUpdate(r.id, row, {action:"modifie"}); madRender(); madDetail(r.id); toast("Courrier modifié"); return }
