@@ -4794,7 +4794,7 @@ function madForm(sens, r){
   if(isNew) F.push(["pdf","Courrier scanné (PDF, 10 Mo maximum)","file",".pdf,application/pdf"]);
   hrForm(isNew ? (dep?"Nouveau courrier départ":"Nouveau courrier arrivée") : "Modifier "+esc(r.numero), F, isNew ? {date_courrier:madToday(), priorite:"normale", service:(AG && AG.n) || ""} : r, async function(v){
     madPdfOk(v.pdf);
-    var row = {date_courrier:v.date_courrier || madToday(), reference:v.reference||null, correspondant:v.correspondant, objet:v.objet, service:v.service||null, priorite:v.priorite||"normale", echeance:dep ? null : (v.echeance||null), observations:v.observations||null};
+    var row = {date_courrier:v.date_courrier || madToday(), reference:v.reference||null, correspondant:v.correspondant, objet:v.objet, service:isNew ? ((AG && AG.n) || v.service || null) : (r.service || v.service || null), priorite:v.priorite||"normale", echeance:dep ? null : (v.echeance||null), observations:v.observations||null};
     if(!isNew){ await madUpdate(r.id, row, {action:"modifie"}); madRender(); madDetail(r.id); toast("Courrier modifié"); return }
     row.sens = sens; row.annee = +row.date_courrier.slice(0,4); row.statut = dep ? "traite" : "recu"; row.created_by = AG.c; row.updated_by = AG.c;
     var n;
@@ -4804,6 +4804,14 @@ function madForm(sens, r){
     var warn = "";
     if(v.pdf){ try{ await madUpload(n.id, v.pdf, false) }catch(ex){ warn = " — PDF non joint ("+madMsg(ex)+")" } }
     toast("Courrier enregistré : "+n.numero+warn); madRender();
+  });
+  var fm = document.querySelector("#hrm form"); if(!fm) return;
+  var sv = fm.elements.service; if(sv){ sv.readOnly = true; sv.tabIndex = -1; sv.title = "Renseigné automatiquement : non modifiable"; sv.style.cssText += ";background:#e8ecf1;color:#4b5563;cursor:not-allowed" }
+  var fi = fm.elements.pdf, ob = fm.elements.objet, last = "";
+  if(fi && ob) fi.addEventListener("change", function(){
+    var f = fi.files && fi.files[0]; if(!f) return;
+    var nom = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
+    if(ob.value.trim()==="" || ob.value===last){ ob.value = nom; last = nom }
   });
 }
 document.addEventListener("click", async function(e){
