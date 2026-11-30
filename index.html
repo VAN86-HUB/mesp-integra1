@@ -4577,6 +4577,7 @@ function cenParam(){
     + '<div>'+['10-056'].concat(adm.filter(function(k){ return k!=="10-056" })).map(function(k){ var a = allAgents().filter(function(x){ return x.c===k })[0]; return '<span class="cen-b cen-ad" style="margin:2px">'+esc(a ? a.n : k)+' ('+esc(k)+')</span>' }).join("")+'</div></div>';
   h += '<div class="card"><h3>Portails</h3><div class="tw"><table><thead><tr><th>Portail</th><th>État</th><th>Comptes autorisés</th></tr></thead><tbody>'
     + [["sante","MESP SANTÉ","Disponible"],["rh","MESP-Ressources humaines","Disponible"],["finance","MESP FINANCE","Disponible"],["ident","MESP IDENTIFICATION","Bientôt"],["admin","MESP ADMIN","Disponible"]].map(function(p){ var n = cenRows().filter(function(a){ return cenPortalsOf(a).indexOf(p[0])>=0 }).length; return '<tr><td>'+p[1]+'</td><td>'+p[2]+'</td><td>'+(p[2]==="Bientôt"?'—':n)+'</td></tr>' }).join("")+'</tbody></table></div></div>';
+  if(isSuper()) h += '<div class="card"><h3>Sauvegarde de la base</h3><p class="sub" style="margin:0 0 8px">Télécharge toutes les données (agents, santé, RH, finance, accès, journal) : un fichier <b>Excel</b> à lire (une feuille par table) et un fichier <b>JSON</b> complet pour restaurer.</p><button data-cen="backup" id="cenbk">⬇ Télécharger la sauvegarde complète</button> <span id="cenbkm" class="sub"></span></div>';
   h += '<div class="card"><h3>Application</h3><p class="sub" style="margin:0">Version installée : <b id="cenver">…</b></p></div>';
   setTimeout(function(){ try{ caches.keys().then(function(ks){ var k = ks.filter(function(x){ return /^mesp-v/.test(x) })[0], e = $("cenver"); if(e) e.textContent = k ? k.replace("mesp-","") : "non disponible" }) }catch(e){ var e2 = $("cenver"); if(e2) e2.textContent = "non disponible" } }, 0);
   return h;
@@ -4598,11 +4599,50 @@ document.addEventListener("click", async function(e){
   if(a==="logout"){ logout(); return }
   if(a==="fs"){ try{ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen() }catch(x){} return }
   if(a==="new") return cenNewForm(); if(a==="new-fin") return cenNewForm("fin");
-  if(a==="rights") return cenRightsForm(id); if(a==="reset") return cenPwd(id); if(a==="active") return cenToggle(id); if(a==="seuil") return cenSeuilForm();
+  if(a==="rights") return cenRightsForm(id); if(a==="reset") return cenPwd(id); if(a==="active") return cenToggle(id); if(a==="seuil") return cenSeuilForm(); if(a==="backup") return cenBackup();
   if(a==="jx"){ var L = (CEN.jr||[]).filter(function(x){ return (CEN.js==="all" || x.src===CEN.js) }); await exportXlsx("MESP_journal_operations","Journal",["Date","Portail","Acteur","Action","Objet","Détail"], L.map(function(x){ return [cenFT(x.t), x.src, x.who||"", x.act||"", x.obj, x.det] })); return }
 });
 document.addEventListener("input", function(e){ var t = e.target; if(t.id==="cenq"){ CEN.q = t.value; var p = t.selectionStart; cenRender(); var n = $("cenq"); if(n){ n.focus(); try{ n.setSelectionRange(p,p) }catch(x){} } } else if(t.id==="cenjq"){ CEN.jq = t.value; var p2 = t.selectionStart; cenRender(); var n2 = $("cenjq"); if(n2){ n2.focus(); try{ n2.setSelectionRange(p2,p2) }catch(x){} } } });
 document.addEventListener("change", function(e){ var t = e.target; if(t.id==="centy"){ CEN.ty = t.value; cenRender() } else if(t.id==="cenjs"){ CEN.js = t.value; cenRender() } });
+
+/* ---- sauvegarde complète (super-administrateur) ---- */
+var CEN_BK = ["audit_log","portails_acces","hr_entites","hr_unites","hr_postes","hr_agents","hr_famille","hr_contacts","hr_pieces","hr_conges","hr_presences","hr_presence_alertes","hr_mutations","hr_actes","hr_journal","hr_acces","fin_exercices","fin_comptes","fin_caisses","fin_taux","fin_param","fin_mouvements","fin_depenses","fin_journal","fin_acces","adm_acces","adm_courriers","adm_suivi"];
+async function cenBackup(){
+  if(!isSuper()) return toast("Réservé au super-administrateur");
+  var b = $("cenbk"), m = $("cenbkm"), say = function(t){ if(m) m.textContent = t };
+  if(b) b.disabled = true;
+  try{
+    var T = {}, bad = [], names = ["docs"].concat(CEN_BK), i, page = async function(t){
+      var out = [], from = 0;
+      for(;;){ var r = await SB.from(t).select("*").range(from, from+999); if(r.error) throw r.error; out = out.concat(r.data); if(r.data.length<1000) break; from += 1000 }
+      return out;
+    };
+    for(i = 0; i < names.length; i++){ say("Lecture "+(i+1)+"/"+names.length+" : "+names[i]+"…"); try{ T[names[i]] = DEMO ? [] : await page(names[i]) }catch(e){ bad.push(names[i]+" ("+((e && e.message)||e)+")") } }
+    var d = new Date(), stamp = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    say("Création des fichiers…");
+    // documents de santé : une feuille par collection
+    var S = {}; (T.docs||[]).forEach(function(r){ (S[r.coll] = S[r.coll] || []).push(r) });
+    var sheets = [], cell = function(v){ return v==null ? "" : (typeof v==="object" ? JSON.stringify(v) : v) };
+    var addSheet = function(name, rows, dataCol){
+      if(!rows.length) return; var keys = [];
+      var flat = rows.map(function(r){ var o = {}; Object.keys(r).forEach(function(k){ if(k===dataCol && r[k] && typeof r[k]==="object"){ Object.keys(r[k]).forEach(function(q){ o["data."+q] = r[k][q]; if(keys.indexOf("data."+q)<0) keys.push("data."+q) }) } else { o[k] = r[k]; if(keys.indexOf(k)<0) keys.unshift(k) } }); return o });
+      var heads = keys.filter(function(k){ return k.indexOf("data.")!==0 }).concat(keys.filter(function(k){ return k.indexOf("data.")===0 }));
+      sheets.push([name, [heads].concat(flat.map(function(o){ return heads.map(function(k){ return cell(o[k]) }) }))]);
+    };
+    Object.keys(S).sort().forEach(function(k){ addSheet("sante_"+k, S[k], "data") });
+    CEN_BK.forEach(function(t){ if(T[t] && T[t].length) addSheet(t, T[t], null) });
+    var summ = [["Table","Lignes"]].concat(names.map(function(t){ return [t==="docs"?"docs (santé, toutes collections)":t, T[t] ? T[t].length : "illisible"] })).concat(bad.length ? [["",""],["Tables non lues", bad.join(" ; ")]] : []);
+    sheets.unshift(["Résumé", summ]);
+    if(!window.XLSX) await loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+    var wb = XLSX.utils.book_new(), used = {};
+    sheets.forEach(function(s){ var n = String(s[0]).replace(/[\\\/?*\[\]:]/g," ").slice(0,31); while(used[n]) n = n.slice(0,28)+"_"+Math.floor(Math.random()*90+10); used[n] = 1; var ws = XLSX.utils.aoa_to_sheet(s[1]); ws["!cols"] = s[1][0].map(function(h){ return {wch:Math.min(40, String(h).length+4)} }); XLSX.utils.book_append_sheet(wb, ws, n) });
+    var x = XLSX.write(wb, {bookType:"xlsx", type:"array"});
+    await SBDL.save({filename:"MESP_sauvegarde_"+stamp+".xlsx", data:new Blob([x], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"})});
+    await SBDL.save({filename:"MESP_sauvegarde_"+stamp+".json", data:new Blob([JSON.stringify({application:"MESP Integra", date:d.toISOString(), par:AG.c, tables:T, non_lues:bad})], {type:"application/json"})});
+    say(""); toast("Sauvegarde téléchargée"+(bad.length ? " — "+bad.length+" table(s) non lue(s)" : ""));
+  }catch(e){ say(""); toast("Sauvegarde impossible : "+((e && e.message)||e)) }
+  if(b) b.disabled = false;
+}
 /* ===== MESP ADMIN — module Courrier (arrivée / départ, suivi, PDF) ===== */
 var MAD = {tab:"tb", loaded:false, busy:false, err:"", rows:[], sv:{}, niv:"lecture", q:"", st:"", pr:"", demo:null, dsv:{}, sel:null};
 var MAD_ST = {recu:"Reçu", transmis:"Transmis", en_cours:"En cours", traite:"Traité", archive:"Archivé"};
