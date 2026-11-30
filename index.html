@@ -4644,11 +4644,11 @@ async function cenBackup(){
   if(b) b.disabled = false;
 }
 /* ===== MESP ADMIN — module Courrier (arrivée / départ, suivi, PDF) ===== */
-var MAD = {tab:"tb", loaded:false, busy:false, err:"", rows:[], sv:{}, niv:"lecture", q:"", st:"", pr:"", demo:null, dsv:{}, sel:null};
+var MAD = {arch:[], cat:[], als:{}, aerr:"", aq:"", acat:"", aan:"", acf:"", tab:"tb", loaded:false, busy:false, err:"", rows:[], sv:{}, niv:"lecture", q:"", st:"", pr:"", demo:null, dsv:{}, sel:null};
 var MAD_ST = {recu:"Reçu", transmis:"Transmis", en_cours:"En cours", traite:"Traité", archive:"Archivé"};
 var MAD_PR = {normale:"Normale", urgente:"Urgente", confidentielle:"Confidentielle"};
 var MAD_NV = {responsable:"Responsable", gestionnaire:"Gestionnaire", lecture:"Lecture seule"};
-var MAD_TABS = [["tb","Tableau de bord"],["arrivee","Courrier arrivée"],["depart","Courrier départ"]];
+var MAD_TABS = [["tb","Tableau de bord"],["arrivee","Courrier arrivée"],["depart","Courrier départ"],["archives","Archives numériques"]];
 function madW(){ return MAD.niv==="responsable" || MAD.niv==="gestionnaire" }
 function madToday(){ var d = new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0") }
 function madOpenRow(r){ return r.sens==="arrivee" && r.statut!=="traite" && r.statut!=="archive" }
@@ -4658,7 +4658,7 @@ function madOpen(){
   if(!MAD.loaded && !MAD.busy) madLoad(); else madRender();
 }
 function madClose(){ var el = $("admin"); if(el) el.classList.add("hide"); var m = $("hrm"); if(m) m.remove(); var d = $("madd"); if(d) d.remove() }
-function madReset(){ MAD.loaded = false; MAD.busy = false; MAD.rows = []; MAD.sv = {}; MAD.tab = "tb"; MAD.q = ""; MAD.st = ""; MAD.pr = ""; MAD.sel = null; MAD.niv = "lecture"; MAD.demo = null; MAD.dsv = {} }
+function madReset(){ MAD.loaded = false; MAD.busy = false; MAD.rows = []; MAD.sv = {}; MAD.tab = "tb"; MAD.q = ""; MAD.st = ""; MAD.pr = ""; MAD.sel = null; MAD.niv = "lecture"; MAD.demo = null; MAD.dsv = {}; MAD.arch = []; MAD.cat = []; MAD.als = {}; MAD.aerr = ""; MAD.aq = ""; MAD.acat = ""; MAD.aan = ""; MAD.acf = "" }
 function madSeed(){
   var y = new Date().getFullYear(), t = madToday(), d = function(n){ var x = new Date(); x.setDate(x.getDate()+n); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0") };
   return [
@@ -4672,7 +4672,7 @@ function madMsg(e){ var m = (e && e.message) || String(e); return /relation|does
 async function madLoad(){
   MAD.busy = true; MAD.err = ""; madRender();
   try{
-    if(DEMO){ if(!MAD.demo) MAD.demo = madSeed(); MAD.rows = MAD.demo.slice(); MAD.niv = "responsable" }
+    if(DEMO){ if(!MAD.demo) { MAD.demo = madSeed(); MAD.cat = archSeedCat(); MAD.arch = archSeed(MAD.cat) } MAD.rows = MAD.demo.slice(); MAD.niv = "responsable" }
     else {
       var ra = await SB.from("adm_acces").select("niveau").eq("code", AG.c).maybeSingle();
       if(ra.error) throw ra.error;
@@ -4680,6 +4680,11 @@ async function madLoad(){
       var out = [], from = 0;
       for(;;){ var r = await SB.from("adm_courriers").select("*").order("date_courrier",{ascending:false}).range(from, from+999); if(r.error) throw r.error; out = out.concat(r.data); if(r.data.length<1000) break; from += 1000 }
       MAD.rows = out;
+      try{
+        var rc = await SB.from("adm_categories").select("*").order("libelle"); if(rc.error) throw rc.error; MAD.cat = rc.data;
+        var oa = [], f2 = 0; for(;;){ var q = await SB.from("adm_archives").select("*").order("date_document",{ascending:false}).range(f2, f2+999); if(q.error) throw q.error; oa = oa.concat(q.data); if(q.data.length<1000) break; f2 += 1000 }
+        MAD.arch = oa; MAD.aerr = "";
+      }catch(e2){ MAD.arch = []; MAD.cat = []; MAD.aerr = /relation|does not exist|adm_/i.test((e2 && e2.message)||"") ? "Exécutez d'abord adm_archives.sql dans Supabase pour activer les archives." : madMsg(e2) }
     }
     MAD.loaded = true;
   }catch(e){ MAD.err = madMsg(e) }
@@ -4706,7 +4711,9 @@ function madTb(){
     + cell("Départs ce mois", dep.filter(function(r){ return String(r.date_courrier).slice(0,7)===ym }).length)
     + cell("À traiter", open.length)
     + cell("En retard", late.length, late.length ? "var(--ko)" : "")
-    + cell("Urgents à traiter", urg.length, urg.length ? "var(--ko)" : "") + '</div>';
+    + cell("Urgents à traiter", urg.length, urg.length ? "var(--ko)" : "")
+    + cell("Documents archivés", MAD.arch.length)
+    + (function(){ var n = MAD.arch.filter(archDue).length; return cell("Conservation échue", n, n ? "#b45309" : "") })() + '</div>';
   var L = open.slice().sort(function(a,b){ return (madLate(b)?1:0)-(madLate(a)?1:0) || (b.priorite==="urgente"?1:0)-(a.priorite==="urgente"?1:0) || String(a.echeance||"9").localeCompare(String(b.echeance||"9")) }).slice(0,15);
   h += '<div class="card"><h3>Courriers à traiter</h3>'+(L.length ? '<div class="tw"><table><thead><tr><th>N°</th><th>Reçu le</th><th>Expéditeur</th><th>Objet</th><th>Service</th><th>Échéance</th><th>État</th></tr></thead><tbody>'
     + L.map(function(r){ return '<tr data-mad="open" data-id="'+esc(r.id)+'" style="cursor:pointer"><td><b>'+esc(r.numero)+'</b></td><td>'+hrFD(r.date_courrier)+'</td><td>'+esc(r.correspondant)+'</td><td>'+esc(r.objet)+'</td><td>'+esc(r.service||"—")+'</td><td>'+hrFD(r.echeance)+'</td><td>'+madStat(r)+'</td></tr>' }).join("")+'</tbody></table></div>' : '<p class="sub">Aucun courrier en attente de traitement.</p>')+'</div>';
@@ -4732,7 +4739,7 @@ function madRender(){
   if(MAD.err){ el.innerHTML = h+'<div class="card"><b style="color:var(--ko)">Chargement impossible</b><p class="sub">'+esc(MAD.err)+'</p></div></div>'; return }
   var keep = el.scrollTop, fq = document.activeElement && document.activeElement.id==="madq";
   h += '<div class="hrt">'+MAD_TABS.map(function(t){ return '<button class="'+(MAD.tab===t[0]?'on':'')+'" data-mad="tab" data-id="'+t[0]+'">'+t[1]+'</button>' }).join("")+'</div>';
-  h += MAD.tab==="tb" ? madTb() : madList();
+  h += MAD.tab==="tb" ? madTb() : (MAD.tab==="archives" ? archList() : madList());
   el.innerHTML = h+'</div>'; el.scrollTop = keep;
 }
 /* ---- fiche d'un courrier ---- */
@@ -4802,6 +4809,7 @@ function madForm(sens, r){
 document.addEventListener("click", async function(e){
   var b = e.target.closest && e.target.closest("[data-mad]"); if(!b || !$("admin") || (b.dataset.mad==="dx")) return;
   var a = b.dataset.mad, id = b.dataset.id, r = id ? MAD.rows.filter(function(x){ return x.id===id })[0] : null;
+  if(a.charAt(0)==="a" && a!=="aopen" && id){ var ar = MAD.arch.filter(function(x){ return x.id===id })[0]; if(ar && a!=="aopen") return archAct(a, ar) }
   if($("admin").classList.contains("hide")) return;
   if(a==="tab"){ MAD.tab = id; MAD.q = ""; MAD.st = ""; MAD.pr = ""; madRender(); return }
   if(a==="refresh"){ MAD.loaded = false; madLoad(); return }
@@ -4809,7 +4817,10 @@ document.addEventListener("click", async function(e){
   if(a==="logout"){ logout(); return }
   if(a==="fs"){ try{ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen() }catch(x){} return }
   if(a==="open") return madDetail(id);
-  if(a==="new") return madForm(MAD.tab);
+  if(a==="aopen") return archDetail(id);
+  if(a==="cats") return archCats();
+  if(a==="new") return MAD.tab==="archives" ? archForm() : madForm(MAD.tab);
+  if(a==="xls" && MAD.tab==="archives") return archXls();
   if(a==="xls"){ var L = madFiltered(); await exportXlsx("MESP_courrier_"+(MAD.tab==="depart"?"depart":"arrivee"), "Courrier", ["N°","Date","Référence","Correspondant","Objet","Service","Priorité","État","Échéance","PDF"], L.map(function(x){ return [x.numero, hrFD(x.date_courrier), x.reference||"", x.correspondant, x.objet, x.service||"", MAD_PR[x.priorite]||x.priorite, x.sens==="depart" ? "Envoyé" : MAD_ST[x.statut], x.echeance ? hrFD(x.echeance) : "", x.fichier_path ? "oui" : "non"] })); return }
   if(!r) return;
   if(a==="pdf"){
@@ -4837,8 +4848,163 @@ document.addEventListener("click", async function(e){
     }catch(ex){ toast("Suppression impossible : "+madMsg(ex)) }
   }
 });
-document.addEventListener("input", function(e){ var t = e.target; if(t.id==="madq"){ MAD.q = t.value; var p = t.selectionStart; madRender(); var n = $("madq"); if(n){ n.focus(); try{ n.setSelectionRange(p,p) }catch(x){} } } });
-document.addEventListener("change", function(e){ var t = e.target; if(t.id==="madst"){ MAD.st = t.value; madRender() } else if(t.id==="madpr"){ MAD.pr = t.value; madRender() } });
+document.addEventListener("input", function(e){ var t = e.target; if(t.id==="madaq"){ MAD.aq = t.value; var p0 = t.selectionStart; madRender(); var n0 = $("madaq"); if(n0){ n0.focus(); try{ n0.setSelectionRange(p0,p0) }catch(x){} } return } if(t.id==="madq"){ MAD.q = t.value; var p = t.selectionStart; madRender(); var n = $("madq"); if(n){ n.focus(); try{ n.setSelectionRange(p,p) }catch(x){} } } });
+document.addEventListener("change", function(e){ var t = e.target; if(t.id==="madacat"){ MAD.acat = t.value; madRender() } else if(t.id==="madaan"){ MAD.aan = t.value; madRender() } else if(t.id==="madacf"){ MAD.acf = t.value; madRender() } else if(t.id==="madst"){ MAD.st = t.value; madRender() } else if(t.id==="madpr"){ MAD.pr = t.value; madRender() } });
+
+/* ===== ARCHIVES NUMÉRIQUES ===== */
+var ARCH_OK = /\.(pdf|jpe?g|png)$/i;
+function archCatName(id){ var c = MAD.cat.filter(function(x){ return x.id===id })[0]; return c ? c.libelle : "—" }
+function archUntil(r){ var n = r.conservation_ans; if(n==null || n===0 || !r.date_document) return null; var d = new Date(String(r.date_document).slice(0,10)+"T00:00:00"); d.setFullYear(d.getFullYear()+n); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0") }
+function archDue(r){ var u = archUntil(r); return !!u && u < madToday() }
+function archSeedCat(){ return [["Administratif",10],["Financier et comptable",10],["Ressources humaines",30],["Juridique et contrats",30],["Technique et santé",10],["Correspondance",5],["Autres",5]].map(function(c,i){ return {id:"k"+i, libelle:c[0], conservation_ans:c[1], actif:true} }) }
+function archSeed(cat){
+  var y = new Date().getFullYear(), id = function(l){ return cat.filter(function(c){ return c.libelle===l })[0].id };
+  return [
+    {id:"a1", numero:"ARC/"+y+"/0001", annee:y, titre:"Convention de partenariat avec l'hôpital général", categorie_id:id("Juridique et contrats"), date_document:y+"-02-10", reference:"CONV/026", service:"Direction technique", mots_cles:"convention, hôpital", confidentialite:"normale", conservation_ans:30, emplacement:"Rayon A · Boîte 3", created_by:"10-056", created_at:y+"-02-11T08:00:00Z"},
+    {id:"a2", numero:"ARC/"+y+"/0002", annee:y, titre:"Rapport financier du premier semestre", categorie_id:id("Financier et comptable"), date_document:y+"-07-15", service:"Direction financière", confidentialite:"confidentielle", conservation_ans:10, emplacement:"Rayon B · Boîte 1", created_by:"10-056", created_at:y+"-07-16T09:00:00Z"},
+    {id:"a3", numero:"ARC/2015/0001", annee:2015, titre:"Note de service sur les congés annuels", categorie_id:id("Correspondance"), date_document:"2015-03-02", service:"Ressources humaines", confidentialite:"normale", conservation_ans:5, emplacement:"Rayon C", created_by:"10-056", created_at:"2015-03-03T08:00:00Z"}
+  ];
+}
+function archFiltered(){
+  var q = MAD.aq.toLowerCase();
+  return MAD.arch.filter(function(r){
+    if(MAD.acat && r.categorie_id!==MAD.acat) return false;
+    if(MAD.aan && String(r.annee)!==MAD.aan) return false;
+    if(MAD.acf==="echu" && !archDue(r)) return false;
+    if(MAD.acf==="conf" && r.confidentialite!=="confidentielle") return false;
+    if(q && (r.numero+" "+r.titre+" "+(r.reference||"")+" "+(r.service||"")+" "+(r.mots_cles||"")+" "+(r.emplacement||"")+" "+archCatName(r.categorie_id)).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+}
+function archList(){
+  if(MAD.aerr) return '<div class="card"><b style="color:var(--ko)">Archives indisponibles</b><p class="sub">'+esc(MAD.aerr)+'</p></div>';
+  var L = archFiltered(), yrs = []; MAD.arch.forEach(function(r){ if(yrs.indexOf(String(r.annee))<0) yrs.push(String(r.annee)) }); yrs.sort().reverse();
+  var h = '<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="madaq" placeholder="Rechercher : n°, titre, mot-clé, emplacement…" value="'+esc(MAD.aq)+'" style="flex:1;min-width:200px">'
+    + '<select id="madacat"><option value="">Toutes catégories</option>'+MAD.cat.map(function(c){ return '<option value="'+esc(c.id)+'"'+(MAD.acat===c.id?' selected':'')+'>'+esc(c.libelle)+'</option>' }).join("")+'</select>'
+    + '<select id="madaan"><option value="">Toutes années</option>'+yrs.map(function(y){ return '<option'+(MAD.aan===y?' selected':'')+'>'+y+'</option>' }).join("")+'</select>'
+    + '<select id="madacf"><option value="">Tous</option><option value="echu"'+(MAD.acf==="echu"?' selected':'')+'>Conservation échue</option><option value="conf"'+(MAD.acf==="conf"?' selected':'')+'>Confidentiels</option></select>'
+    + '<button class="hrb" data-mad="xls">↓ Excel</button>'+(madW() ? '<button class="hrb" data-mad="cats">Catégories</button><button data-mad="new">+ Archiver un document</button>' : '')+'</div>'
+    + '<p class="sub" style="margin:6px 0 0">'+L.length+' document(s) sur '+MAD.arch.length+'</p></div>';
+  h += '<div class="card"><div class="tw"><table><thead><tr><th>N°</th><th>Titre</th><th>Catégorie</th><th>Date</th><th>Service</th><th>Emplacement</th><th>Conservé jusqu\'au</th><th>Fichier</th></tr></thead><tbody>'
+    + (L.map(function(r){ var u = archUntil(r); return '<tr data-mad="aopen" data-id="'+esc(r.id)+'" style="cursor:pointer"><td><b>'+esc(r.numero)+'</b></td><td>'+esc(r.titre)+(r.confidentialite==="confidentielle"?' <span class="tag rej">Confidentiel</span>':'')+'</td><td>'+esc(archCatName(r.categorie_id))+'</td><td>'+hrFD(r.date_document)+'</td><td>'+esc(r.service||"—")+'</td><td>'+esc(r.emplacement||"—")+'</td><td>'+(u ? (archDue(r) ? '<b style="color:#b45309">'+hrFD(u)+' · échue</b>' : hrFD(u)) : (r.conservation_ans===0 ? "Illimitée" : "—"))+'</td><td>'+(r.fichier_path?'📄':'—')+'</td></tr>' }).join("") || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">Aucun document pour cette sélection.</td></tr>')
+    + '</tbody></table></div></div>';
+  return h;
+}
+async function archLogs(id){
+  if(DEMO) return (MAD.als[id] || []).slice().reverse();
+  var r = await SB.from("adm_archives_log").select("*").eq("archive_id", id).order("at",{ascending:false}).range(0,99); return r.error ? [] : r.data;
+}
+async function archLog(id, action, note){
+  var row = {archive_id:id, action:action, note:note||null, par:AG.c, par_nom:AG.n};
+  if(DEMO){ (MAD.als[id] = MAD.als[id] || []).push(Object.assign({at:new Date().toISOString()}, row)); return }
+  var r = await SB.from("adm_archives_log").insert(row); if(r.error) throw r.error;
+}
+async function archDetail(id){
+  var r = MAD.arch.filter(function(x){ return x.id===id })[0]; if(!r) return;
+  var lg = await archLogs(id), old = $("madd"); if(old) old.remove();
+  var cell = function(l, v){ return '<div><small>'+l+'</small><div>'+(v==null||v===""?'—':v)+'</div></div>' }, u = archUntil(r);
+  var AT = {enregistre:"Enregistré", consulte:"Consulté", modifie:"Modifié", fichier:"Fichier remplacé"};
+  var m = document.createElement("div"); m.id = "madd"; m.className = "hrmo";
+  m.innerHTML = '<div class="hrmc" style="max-width:720px;max-height:90vh;overflow:auto"><h3>'+esc(r.numero)+' · Archive</h3><p style="margin:0 0 8px"><b>'+esc(r.titre)+'</b>'+(r.confidentialite==="confidentielle"?' <span class="tag rej">Confidentiel</span>':'')+'</p>'
+    + '<div class="hrg">'+cell("Catégorie", esc(archCatName(r.categorie_id)))+cell("Date du document", hrFD(r.date_document))+cell("Référence", esc(r.reference))+cell("Service producteur", esc(r.service))+cell("Emplacement du dossier papier", esc(r.emplacement))+cell("Courrier d'origine", esc(r.courrier_numero))+cell("Mots-clés", esc(r.mots_cles))+cell("Conservation", r.conservation_ans===0 ? "Illimitée" : (u ? hrFD(u)+(archDue(r)?' <b style="color:#b45309">(échue : à réviser)</b>':'') : "—"))+'</div>'
+    + (r.observations ? '<p class="sub" style="margin:8px 0">'+esc(r.observations)+'</p>' : '')
+    + '<div style="margin:10px 0">'+(r.fichier_path ? '<button data-mad="aview" data-id="'+esc(r.id)+'">📄 Consulter le document</button> <small>'+esc(r.fichier_nom||"")+(r.fichier_taille?' · '+Math.round(r.fichier_taille/1024)+' Ko':'')+'</small>' : '<small>Aucun fichier numérisé joint.</small>')+'</div>'
+    + (madW() ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button class="hrb" data-mad="afile" data-id="'+esc(r.id)+'">'+(r.fichier_path?'Remplacer':'Joindre')+' le fichier</button><button class="hrb" data-mad="aedit" data-id="'+esc(r.id)+'">Modifier</button>'+(MAD.niv==="responsable"?'<button class="hrb" data-mad="adel" data-id="'+esc(r.id)+'" style="color:var(--ko)">Supprimer</button>':'')+'</div>' : '')
+    + '<h4 style="margin:12px 0 4px">Historique</h4>'+(lg.length ? lg.map(function(s){ return '<p style="margin:3px 0;font-size:.9rem"><small>'+new Date(s.at).toLocaleDateString("fr-FR")+' '+new Date(s.at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})+'</small> · <b>'+esc(AT[s.action]||s.action)+'</b>'+(s.note?' — '+esc(s.note):'')+' <small>('+esc(s.par_nom||s.par||"")+')</small></p>' }).join("") : '<p class="sub">Aucun événement.</p>')
+    + '<div class="hrmb"><button type="button" class="hrx" data-mad="dx">Fermer</button></div></div>';
+  document.body.appendChild(m);
+  m.addEventListener("click", function(e){ if(e.target===m || (e.target.dataset && e.target.dataset.mad==="dx")) m.remove() });
+}
+function archFileOk(f){
+  if(!f) return;
+  if(!ARCH_OK.test(f.name)) throw new Error("Formats acceptés : PDF, JPG ou PNG");
+  if(f.size>20*1024*1024) throw new Error("Fichier trop lourd : 20 Mo maximum");
+}
+async function archUpdate(id, patch){
+  var r = MAD.arch.filter(function(x){ return x.id===id })[0]; patch.updated_by = AG.c;
+  if(DEMO) Object.assign(r, patch, {updated_at:new Date().toISOString()});
+  else { var u = await SB.from("adm_archives").update(patch).eq("id", id).select(); if(u.error) throw u.error; if(!u.data.length) throw new Error("Refusé : droits insuffisants"); Object.assign(r, u.data[0]) }
+}
+async function archUpload(id, f, log){
+  archFileOk(f); var r = MAD.arch.filter(function(x){ return x.id===id })[0], ext = (f.name.match(ARCH_OK)||[".pdf"])[0].toLowerCase().replace("jpeg","jpg"), path = (r.annee || new Date().getFullYear())+"/"+id+ext, ct = ext===".pdf" ? "application/pdf" : (ext===".png" ? "image/png" : "image/jpeg"), url = null;
+  if(r.fichier_path && r.fichier_path!==path && !DEMO){ try{ await SB.storage.from("archives").remove([r.fichier_path]) }catch(x){} }
+  if(DEMO) url = URL.createObjectURL(f);
+  else { var up = await SB.storage.from("archives").upload(path, f, {contentType:ct, upsert:true}); if(up.error) throw up.error }
+  await archUpdate(id, {fichier_path:path, fichier_nom:f.name, fichier_taille:f.size, fichier_type:ct});
+  if(DEMO) r.fichier_url = url;
+  if(log) await archLog(id, "fichier", f.name);
+}
+function archForm(r){
+  var isNew = !r; r = r || {};
+  var cats = MAD.cat.filter(function(c){ return c.actif || c.id===r.categorie_id }).map(function(c){ return [c.id, c.libelle+" ("+(c.conservation_ans ? c.conservation_ans+" ans" : "illimitée")+")"] });
+  var F = [["titre","Titre du document","text",null,1],["categorie_id","Catégorie","select",[["","— Choisir —"]].concat(cats)],["date_document","Date du document","date"],["reference","Référence du document","text"],["service","Service producteur","text"],["mots_cles","Mots-clés (séparés par des virgules)","text"],["confidentialite","Confidentialité","select",[["normale","Normale"],["confidentielle","Confidentielle"]]],["emplacement","Emplacement du dossier papier (rayon, boîte)","text"],["courrier_numero","N° du courrier d'origine (facultatif)","text"],["observations","Observations","area"]];
+  if(isNew) F.push(["fichier","Document numérisé (PDF, JPG ou PNG, 20 Mo maximum)","file",".pdf,.jpg,.jpeg,.png,application/pdf,image/*"]);
+  hrForm(isNew ? "Archiver un document" : "Modifier "+esc(r.numero), F, isNew ? {date_document:madToday(), confidentialite:"normale"} : r, async function(v){
+    archFileOk(v.fichier);
+    var row = {titre:v.titre, categorie_id:v.categorie_id||null, date_document:v.date_document||madToday(), reference:v.reference||null, service:v.service||null, mots_cles:v.mots_cles||null, confidentialite:v.confidentialite||"normale", emplacement:v.emplacement||null, courrier_numero:v.courrier_numero||null, observations:v.observations||null};
+    if(!isNew){ if(row.categorie_id!==r.categorie_id){ var c = MAD.cat.filter(function(x){ return x.id===row.categorie_id })[0]; if(c) row.conservation_ans = c.conservation_ans } await archUpdate(r.id, row); await archLog(r.id, "modifie"); madRender(); archDetail(r.id); toast("Document modifié"); return }
+    row.annee = +row.date_document.slice(0,4); row.created_by = AG.c; row.updated_by = AG.c;
+    var cc = MAD.cat.filter(function(x){ return x.id===row.categorie_id })[0]; if(cc) row.conservation_ans = cc.conservation_ans;
+    var n;
+    if(DEMO){ var k = MAD.arch.filter(function(x){ return x.annee===row.annee }).length+1; row.id = "a"+Date.now(); row.numero = "ARC/"+row.annee+"/"+String(k).padStart(4,"0"); row.created_at = new Date().toISOString(); MAD.arch.unshift(row); n = row }
+    else { var ins = await SB.from("adm_archives").insert(row).select(); if(ins.error) throw ins.error; n = ins.data[0]; MAD.arch.unshift(n) }
+    await archLog(n.id, "enregistre", v.fichier ? v.fichier.name : null);
+    var warn = ""; if(v.fichier){ try{ await archUpload(n.id, v.fichier, false) }catch(ex){ warn = " — fichier non joint ("+madMsg(ex)+")" } }
+    toast("Document archivé : "+n.numero+warn); madRender();
+  });
+}
+async function archAct(a, r){
+  if(a==="aview"){
+    try{
+      var url = DEMO ? r.fichier_url : null;
+      if(!DEMO){ var s = await SB.storage.from("archives").createSignedUrl(r.fichier_path, 300); if(s.error) throw s.error; url = s.data.signedUrl }
+      if(!url) throw new Error("fichier indisponible dans la démonstration après rechargement");
+      try{ await archLog(r.id, "consulte") }catch(x){}
+      var l = document.createElement("a"); l.href = url; l.target = "_blank"; l.rel = "noopener"; document.body.appendChild(l); l.click(); l.remove();
+    }catch(ex){ toast("Ouverture impossible : "+madMsg(ex)) }
+    return;
+  }
+  if(a==="aedit") return archForm(r);
+  if(a==="afile") return hrForm((r.fichier_path?"Remplacer":"Joindre")+" le fichier — "+esc(r.numero), [["fichier","Document numérisé (PDF, JPG ou PNG, 20 Mo maximum)","file",".pdf,.jpg,.jpeg,.png,application/pdf,image/*",1]], {}, async function(v){ await archUpload(r.id, v.fichier, true); toast("Fichier enregistré"); madRender(); archDetail(r.id) });
+  if(a==="adel"){
+    if(!window.confirm("Supprimer définitivement l'archive "+r.numero+" ?")) return;
+    try{
+      if(DEMO) {} else { if(r.fichier_path) await SB.storage.from("archives").remove([r.fichier_path]); var d = await SB.from("adm_archives").delete().eq("id", r.id).select(); if(d.error) throw d.error; if(!d.data.length) throw new Error("Refusé : droits insuffisants") }
+      MAD.arch = MAD.arch.filter(function(x){ return x.id!==r.id }); var m = $("madd"); if(m) m.remove(); toast("Archive supprimée"); madRender();
+    }catch(ex){ toast("Suppression impossible : "+madMsg(ex)) }
+  }
+}
+async function archXls(){
+  var L = archFiltered();
+  await exportXlsx("MESP_archives", "Archives", ["N°","Titre","Catégorie","Date","Référence","Service","Mots-clés","Confidentialité","Emplacement","Conservé jusqu'au","Fichier"], L.map(function(x){ var u = archUntil(x); return [x.numero, x.titre, archCatName(x.categorie_id), hrFD(x.date_document), x.reference||"", x.service||"", x.mots_cles||"", x.confidentialite==="confidentielle" ? "Confidentiel" : "Normale", x.emplacement||"", u ? hrFD(u) : (x.conservation_ans===0 ? "Illimitée" : ""), x.fichier_path ? "oui" : "non"] }));
+}
+/* plan de classement */
+function archCats(){
+  var old = $("madc"); if(old) old.remove();
+  var m = document.createElement("div"); m.id = "madc"; m.className = "hrmo";
+  m.innerHTML = '<div class="hrmc" style="max-width:560px"><h3>Plan de classement</h3><p class="sub" style="margin:0 0 8px">Chaque catégorie a une durée de conservation. Quand elle est dépassée, le document apparaît « conservation échue » pour révision.</p>'
+    + '<div class="tw"><table><thead><tr><th>Catégorie</th><th>Conservation</th><th>Documents</th><th></th></tr></thead><tbody>'
+    + MAD.cat.map(function(c){ return '<tr><td>'+esc(c.libelle)+(c.actif?'':' <small>(désactivée)</small>')+'</td><td>'+(c.conservation_ans ? c.conservation_ans+' ans' : 'Illimitée')+'</td><td>'+MAD.arch.filter(function(r){ return r.categorie_id===c.id }).length+'</td><td><button class="hrb" data-cat="edit" data-id="'+esc(c.id)+'">Modifier</button></td></tr>' }).join("")
+    + '</tbody></table></div><div class="hrmb"><button type="button" class="hrb" data-cat="new">+ Nouvelle catégorie</button><button type="button" class="hrx" data-cat="x">Fermer</button></div></div>';
+  document.body.appendChild(m);
+}
+function archCatForm(c){
+  var isNew = !c;
+  hrForm(isNew ? "Nouvelle catégorie" : "Modifier la catégorie", [["libelle","Nom de la catégorie","text",null,1],["conservation_ans","Durée de conservation en années (0 = illimitée)","number"],["actif","Catégorie active","check"]], isNew ? {conservation_ans:10, actif:true} : c, async function(v){
+    var row = {libelle:v.libelle.trim(), conservation_ans:Math.max(0, Math.min(100, parseInt(v.conservation_ans,10)||0)), actif:!!v.actif};
+    if(MAD.cat.some(function(x){ return x.libelle.toLowerCase()===row.libelle.toLowerCase() && (isNew || x.id!==c.id) })) throw new Error("Cette catégorie existe déjà");
+    if(DEMO){ if(isNew){ row.id = "k"+Date.now(); MAD.cat.push(row) } else Object.assign(c, row) }
+    else if(isNew){ var i = await SB.from("adm_categories").insert(row).select(); if(i.error) throw i.error; MAD.cat.push(i.data[0]) }
+    else { var u = await SB.from("adm_categories").update(row).eq("id", c.id).select(); if(u.error) throw u.error; if(!u.data.length) throw new Error("Refusé : droits insuffisants"); Object.assign(c, u.data[0]) }
+    MAD.cat.sort(function(a,b){ return a.libelle.localeCompare(b.libelle) }); toast("Catégorie enregistrée"); archCats(); madRender();
+  });
+}
+document.addEventListener("click", function(e){
+  var b = e.target.closest && e.target.closest("[data-cat]"); if(!b) return; var a = b.dataset.cat;
+  if(a==="x"){ var m = $("madc"); if(m) m.remove(); return }
+  if(a==="new") return archCatForm();
+  if(a==="edit") return archCatForm(MAD.cat.filter(function(x){ return x.id===b.dataset.id })[0]);
+});
 
 function bootAuth(){ go("v0") }
 function startSession(a){
